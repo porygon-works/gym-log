@@ -4,7 +4,7 @@
   const STORE_KEY = 'gymlog.v1';
   const TIMER_KEY = 'gymlog.timerEnd';
   const PRESETS = [60, 90, 120, 180];
-  const APP_VERSION = 'v29'; // sw.js の CACHE の番号と揃える
+  const APP_VERSION = 'v30'; // sw.js の CACHE の番号と揃える
   const VOLUMES = { mid: 0.5, high: 0.85, max: 1 }; // 休憩終了の音量
   const PARTS = ['胸', '背中', '肩', '腕', '脚', '腹', 'その他'];
   const NO_PART = '未分類';
@@ -313,14 +313,34 @@
   });
 
   /* ---------- 履歴 ---------- */
+  // 履歴は From〜To の範囲だけ表示する(初期値は今日〜今日)。「検索」を押したときに範囲を変える
+  const historyRange = { from: dayKey(Date.now()), to: dayKey(Date.now()) };
+  $('#history-from').value = historyRange.from;
+  $('#history-to').value = historyRange.to;
+  $('#history-search').addEventListener('submit', (e) => {
+    e.preventDefault();
+    let from = $('#history-from').value || dayKey(Date.now());
+    let to = $('#history-to').value || from;
+    if (from > to) [from, to] = [to, from];
+    $('#history-from').value = historyRange.from = from;
+    $('#history-to').value = historyRange.to = to;
+    renderHistory();
+  });
+
   function renderHistory() {
     const root = $('#history-list');
     if (!state.sets.length) {
       root.replaceChildren(h('div', { class: 'empty' }, 'まだ記録がありません'));
       return;
     }
+    const { from, to } = historyRange;
+    const inRange = state.sets.filter((s) => { const k = dayKey(s.ts); return k >= from && k <= to; });
+    if (!inRange.length) {
+      root.replaceChildren(h('div', { class: 'empty' }, from === to ? `${dayLabel(from)} の記録はありません` : 'この期間の記録はありません'));
+      return;
+    }
     const days = new Map();
-    for (const s of [...state.sets].sort((a, b) => a.ts - b.ts)) {
+    for (const s of inRange.sort((a, b) => a.ts - b.ts)) {
       const k = dayKey(s.ts);
       if (!days.has(k)) days.set(k, new Map());
       const byMachine = days.get(k);
