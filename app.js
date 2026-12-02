@@ -4,7 +4,7 @@
   const STORE_KEY = 'gymlog.v1';
   const TIMER_KEY = 'gymlog.timerEnd';
   const PRESETS = [60, 90, 120, 180];
-  const APP_VERSION = 'v28'; // sw.js の CACHE の番号と揃える
+  const APP_VERSION = 'v29'; // sw.js の CACHE の番号と揃える
   const VOLUMES = { mid: 0.5, high: 0.85, max: 1 }; // 休憩終了の音量
   const PARTS = ['胸', '背中', '肩', '腕', '脚', '腹', 'その他'];
   const NO_PART = '未分類';
@@ -530,12 +530,13 @@
     btn.disabled = true;
     try {
       const r = await Cloud.saveToDrive(`gymlog-${key}.json`, buildDayJson(key));
-      toast(r.updated ? 'ドライブのファイルを更新しました' : 'ドライブに保存しました(ジムログ フォルダ)');
+      toast(`${r.updated ? 'ドライブのファイルを更新しました' : 'ドライブに保存しました(Gym-log フォルダ)'}${r.cleaned ? `。取り込み済みの${r.cleaned}件を片付けました` : ''}`);
     } catch (e) {
       console.warn(e);
       const msg = String(e && (e.code || e.message));
       if (/popup|cancel/.test(msg)) toast('ドライブへの保存を中止しました');
       else if (e.driveReason === 'accessNotConfigured' || e.driveReason === 'SERVICE_DISABLED') toast('Google Drive API が有効になっていません(Google Cloud で有効化してください)', 6000);
+      else if (e.driveStatus === 404) toast('ドライブの Gym-log フォルダが見つかりません(消したか、IDが変わった可能性があります)', 6000);
       else if (e.driveReason === 'insufficientPermissions' || e.driveReason === 'PERMISSION_DENIED') toast('ドライブへのアクセス許可がありません。もう一度押して、ドライブの項目にチェックを入れてください', 6000);
       else toast(`ドライブに保存できませんでした: ${msg.slice(0, 120)}`, 6000);
     } finally {

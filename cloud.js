@@ -6,6 +6,9 @@
   const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
   const SYNCED_KEY = 'gymlog.synced.'; // + uid : 初回の移行が済んだ印
   const BATCH_MAX = 400;
+  // ドライブの連携フォルダ(マイドライブの「Gym-log」)。フォルダを変えるときはここの ID を書き換える
+  const DRIVE_FOLDER_ID = '1M_RChx8hv1cUKxYZSsCNEfUbcAHHfPiE';
+  const IMPORTED_SUFFIX = '.imported'; // 取り込み済みの印のファイル名: <元のファイル名>.imported
 
   let hooks = null;
   let auth = null;
@@ -120,12 +123,13 @@
     }
   }
 
-  // ドライブ用のアクセストークン。ボタンを押したときだけ、権限の確認を出して取得する(約1時間有効)
+  // ドライブ用のアクセストークン。ボタンを押したときだけ、権限の確認を出して取得する(約1時間有効)。
+  // 自分で作ったフォルダに書き込み、Claude が作った印のファイルを読むため、drive.file ではなく drive 権限を使う
   let driveTokenCache = null;
   async function driveToken() {
     if (driveTokenCache && driveTokenCache.exp > Date.now()) return driveTokenCache.token;
     const provider = new firebase.auth.GoogleAuthProvider();
-    provider.addScope('https://www.googleapis.com/auth/drive.file');
+    provider.addScope('https://www.googleapis.com/auth/drive');
     const cred = await user.reauthenticateWithPopup(provider);
     driveTokenCache = { token: cred.credential.accessToken, exp: Date.now() + 50 * 60 * 1000 };
     return driveTokenCache.token;
@@ -175,8 +179,9 @@
 
     get signedIn() { return !!user; },
 
-    // 1日分の記録を、Googleドライブの「ジムログ」フォルダに JSON で保存する(同名ファイルは上書き)。
-    // アプリが作ったファイルだけを扱う drive.file 権限を使う。
+    // 1日分の記録を、Googleドライブの連携フォルダ(DRIVE_FOLDER_ID)に JSON で保存する(同名ファイルは上書き)。
+    // 保存の前に、取り込み済みの印(<ファイル名>.imported)が付いたファイルを、印ごとゴミ箱に移す。
+    // 印は取り込んだ側(Claude など)が作る。Claude のドライブ連携は、自分で作ったファイルしか消せないため。
     async saveToDrive(fileName, data) {
       if (!user) throw new Error('signedout');
       const token = await driveToken();
@@ -193,19 +198,28 @@
           err.driveReason = reason;
           throw err;
         }
-        return r.json();
+        return r.status === 204 ? null : r.json();
       };
-      const find = async (q) => (await call(`${api}?fields=files(id)&spaces=drive&q=${encodeURIComponent(q)}`)).files[0];
-      let folder = await find("name='ジムログ' and mimeType='application/vnd.google-apps.folder' and trashed=false");
-      if (!folder) {
-        folder = await call(api, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'ジムログ', mimeType: 'application/vnd.google-apps.folder' }),
-        });
+      const folderId = DRIVE_FOLDER_ID;
+      const list = async (q) => (await call(`${api}?pageSize=1000&fields=files(id,name,modifiedTime,createdTime)&spaces=drive&q=${encodeURIComponent(q)}`)).files;
+
+      // 取り込み済みのファイルを片付ける。印より後に書き換えたファイル(まだ取り込まれていない内容)は残す。
+      const files = await list(`'${folderId}' in parents and trashed=false`);
+      const byName = new Map(files.map((f) => [f.name, f]));
+      const trash = (f) => call(`${api}/${f.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }),
+      });
+      let cleaned = 0;
+      for (const mark of files.filter((f) => f.name.endsWith(IMPORTED_SUFFIX))) {
+        const target = byName.get(mark.name.slice(0, -IMPORTED_SUFFIX.length));
+        if (target && Date.parse(target.modifiedTime) > Date.parse(mark.createdTime)) continue;
+        if (target) { await trash(target); byName.delete(target.name); cleaned++; }
+        await trash(mark);
       }
-      const existing = await find(`name='${fileName}' and '${folder.id}' in parents and trashed=false`);
+
+      const existing = byName.get(fileName);
       const boundary = 'gymlog' + Date.now();
-      const meta = existing ? {} : { name: fileName, parents: [folder.id] };
+      const meta = existing ? {} : { name: fileName, parents: [folderId] };
       const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`
         + `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(data, null, 2)}\r\n--${boundary}--`;
       const up = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -214,7 +228,7 @@
         headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
         body,
       });
-      return { updated: !!existing };
+      return { updated: !!existing, cleaned };
     },
 
     upsertMachine(m) { if (user) guard(col('machines').doc(m.id).set(machineData(m))); },
