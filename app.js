@@ -4,7 +4,7 @@
   const STORE_KEY = 'gymlog.v1';
   const TIMER_KEY = 'gymlog.timerEnd';
   const PRESETS = [60, 90, 120, 180];
-  const APP_VERSION = 'v30'; // sw.js の CACHE の番号と揃える
+  const APP_VERSION = 'v31'; // sw.js の CACHE の番号と揃える
   const VOLUMES = { mid: 0.5, high: 0.85, max: 1 }; // 休憩終了の音量
   const PARTS = ['胸', '背中', '肩', '腕', '脚', '腹', 'その他'];
   const NO_PART = '未分類';
@@ -1132,8 +1132,23 @@
     T.wake = null;
   }
 
+  // タイマー開始のタップで鳴らす、短いクリック音。
+  // iPhone で別アプリの音楽が流れているとき、タップ中に一度も音を出さないと、
+  // 音の出力が有効にならず、休憩終了の音(タップから離れた時刻に鳴る)が無音になることがある。
+  // タップの中で実際に音を出して、出力を有効にしておく役目もある
+  function playClick() {
+    const ctx = T.ctx;
+    if (!ctx) return;
+    const vol = VOLUMES[state.settings.volume] ?? VOLUMES.high;
+    const out = ctx.createGain();
+    out.gain.value = vol * 0.6;
+    out.connect(ctx.destination);
+    tone(ctx, out, { f: 1800, t: ctx.currentTime + 0.01, d: 0.05, a: 0.003 });
+  }
+
   function startTimer(secs = state.settings.interval) {
     ensureAudio();
+    playClick();
     rebuildAudioIfStuck();
     T.endAt = Date.now() + secs * 1000;
     T.doneAt = 0;
