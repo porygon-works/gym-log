@@ -99,6 +99,12 @@
 
     <!-- 履歴 -->
     <section id="view-history" class="view" aria-label="履歴">
+      <form id="history-search" class="history-search">
+        <label>From<input id="history-from" type="date" required></label>
+        <span class="tilde">〜</span>
+        <label>To<input id="history-to" type="date" required></label>
+        <button class="btn primary small" type="submit">検索</button>
+      </form>
       <div id="history-list"></div>
     </section>
 
