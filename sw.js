@@ -1,12 +1,15 @@
 // アプリ本体をキャッシュして、電波の弱いジムでも開けるようにする。
 // ファイルを更新したら CACHE の番号を上げること(古いキャッシュが破棄される)。
-const CACHE = 'gymlog-v31';
+const CACHE = 'gymlog-v32';
 const ASSETS = [
   './',
   'index.html',
   'style.css',
   'app.js',
+  'cloud-core.js',
   'cloud.js',
+  'drive.js',
+  'supabase-config.js',
   'firebase-config.js',
   'manifest.webmanifest',
   'icons/icon.svg',
@@ -15,7 +18,12 @@ const ASSETS = [
   'icons/icon-maskable-512.png',
 ];
 
+// cloud.js の SDK と同じ URL。更新した直後に圏外で開いても、動くようにする
+const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js';
+
 self.addEventListener('install', (e) => {
+  // 取れなくても、アプリの更新は止めない
+  e.waitUntil(caches.open(CACHE).then((c) => c.add(new Request(SUPABASE_SDK, { mode: 'cors', credentials: 'omit' }))).catch(() => {}));
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
@@ -49,8 +57,9 @@ async function networkFirst(req, sameOrigin) {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
-  // Firebase SDK (gstatic) も保存して、オフラインでも起動できるようにする
-  const isSdk = url.origin === 'https://www.gstatic.com' && url.pathname.startsWith('/firebasejs/');
+  // SDK (Supabase と、ドライブ用の Firebase) も保存して、オフラインでも起動できるようにする
+  const isSdk = (url.origin === 'https://cdn.jsdelivr.net' && url.pathname.startsWith('/npm/@supabase/supabase-js@'))
+    || (url.origin === 'https://www.gstatic.com' && url.pathname.startsWith('/firebasejs/'));
   const sameOrigin = url.origin === self.location.origin;
   if (req.method !== 'GET' || (!sameOrigin && !isSdk)) return;
   e.respondWith(networkFirst(req, sameOrigin));

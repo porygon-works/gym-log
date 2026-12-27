@@ -4,7 +4,7 @@
   const STORE_KEY = 'gymlog.v1';
   const TIMER_KEY = 'gymlog.timerEnd';
   const PRESETS = [60, 90, 120, 180];
-  const APP_VERSION = 'v31'; // sw.js の CACHE の番号と揃える
+  const APP_VERSION = 'v32'; // sw.js の CACHE の番号と揃える
   const VOLUMES = { mid: 0.5, high: 0.85, max: 1 }; // 休憩終了の音量
   const PARTS = ['胸', '背中', '肩', '腕', '脚', '腹', 'その他'];
   const NO_PART = '未分類';
@@ -34,8 +34,10 @@
     lastMachine: null,
     lastPart: 'all', // 記録画面で選んでいる部位 ('all' = すべて)
     lastMode: 'strength', // 記録画面で選んでいる種類 ('strength' = 筋トレ / 'cardio' = 有酸素)
-    menu: null, // 今日のメニュー(この端末だけに保存。同期しない) { date, items: [{ name, weight, reps, sets, distance, calories }] }
-    owner: null, // クラウドと同期した Firebase ユーザーID
+    menu: null, // 今日のメニュー(クラウドの当日分、または貼り付けた内容) { date, items: [{ name, weight, reps, sets, distance, calories }] }
+    menuCloudId: null, // 反映済みのクラウドのメニュー(同じものを二度反映しない)
+    menuEdit: null, // 手で貼り付けた・消したとき { date, at }。それより古いクラウドのメニューで上書きしない
+    owner: null, // クラウドと同期したユーザーID(Supabase)
     // sound: 内蔵の音の名前(beep / chime / bell / arp / siren / coin) または 'custom' = 自分で選んだ音声ファイル(端末内に保存、同期しない)
     settings: { interval: 90, autoStart: true, step: 2.5, volume: 'high', sound: 'beep', soundName: '' },
   });
@@ -437,12 +439,13 @@
     const openBtn = h('button', { class: 'btn', type: 'button', onclick: openMenuDialog }, menu ? '貼り付け直す' : '貼り付け');
     if (!menu || !menu.items.length) {
       box.replaceChildren(h('div', { class: 'menu-head' }, h('h2', {}, '今日のメニュー'), openBtn),
-        h('p', { class: 'muted', style: 'margin:0' }, 'Claudeが出したメニューを貼り付けると、ここに表示されます'));
+        h('p', { class: 'muted', style: 'margin:0' }, 'ログインしていると、今日のメニューが自動で表示されます。Claudeが出したメニューを貼り付けることもできます'));
       return;
     }
     const today = dayKey(Date.now());
     const clearBtn = h('button', { class: 'btn', type: 'button', onclick: () => {
       if (!confirm('今日のメニューを消しますか?')) return;
+      state.menuEdit = { date: menu.date, at: Date.now() };
       state.menu = null; save(); renderMenu();
     } }, '消す');
     const rows = menu.items.map((it) => {
@@ -479,6 +482,7 @@
     const { menu, skipped } = parseMenu($('#menu-text').value);
     if (!menu.items.length) return toast('メニューを読み取れませんでした。形式を確認してください');
     state.menu = menu;
+    state.menuEdit = { date: menu.date, at: Date.now() };
     save();
     $('#menu-dialog').close();
     renderRecord();
@@ -546,7 +550,7 @@
   }
 
   async function saveDayToDrive(key, btn) {
-    if (!Cloud.signedIn) return toast('管理タブでGoogleにログインしてください');
+    if (!Cloud.signedIn) return toast('管理タブでログインしてください');
     btn.disabled = true;
     try {
       const r = await Cloud.saveToDrive(`gymlog-${key}.json`, buildDayJson(key));
@@ -1258,10 +1262,17 @@
       body = [note('クラウド機能を準備しています…')];
     } else if (phase === 'unavailable') {
       body = [note('クラウドに接続できません。電波のある場所で開き直すと使えるようになります。それまでは、この端末だけに記録されます。')];
+    } else if (phase === 'unconfigured') {
+      body = [note('クラウドの接続先が設定されていません(supabase-config.js にキーを入れてください)。それまでは、この端末だけに記録されます。')];
     } else if (phase === 'signedout') {
       body = [
-        note('Googleアカウントでログインすると、記録がクラウドに保存され、ほかの端末と共有できます。この端末にある今の記録は、初回ログイン時にクラウドへ移されます。'),
-        h('button', { class: 'btn primary', type: 'button', onclick: () => Cloud.signIn() }, 'Googleでログイン'),
+        note('家計簿と同じメールとパスワードでログインすると、記録がクラウドに保存され、ほかの端末と共有できます。この端末にある今の記録は、初回ログイン時にクラウドへ移されます。'),
+        h('form', { id: 'login-form', class: 'login-form', onsubmit: doSignIn },
+          h('div', { class: 'field' }, h('label', { for: 'login-email' }, 'メール'),
+            h('input', { id: 'login-email', type: 'email', autocomplete: 'username', required: true })),
+          h('div', { class: 'field' }, h('label', { for: 'login-password' }, 'パスワード'),
+            h('input', { id: 'login-password', type: 'password', autocomplete: 'current-password', required: true })),
+          h('button', { class: 'btn primary', type: 'submit' }, 'ログイン')),
       ];
     } else {
       const label = phase === 'error' ? '同期に失敗しました' : phase === 'syncing' ? '同期しています…' : pending ? '同期待ち(オフライン、または送信中)' : '同期済み';
@@ -1273,9 +1284,25 @@
     box.replaceChildren(...body);
   }
 
+  async function doSignIn(e) {
+    e.preventDefault();
+    const btn = $('#login-form button');
+    btn.disabled = true;
+    try {
+      await Cloud.signIn({ email: $('#login-email').value.trim(), password: $('#login-password').value });
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   async function doSignOut() {
-    if (!confirm('ログアウトします。\nこの端末の記録は消去されます(クラウドには残り、次回ログインで戻ります)。\nよろしいですか?')) return;
+    // クラウドに移し終える前なら、この端末の記録が唯一のものかもしれないので、消さない
+    const keep = !Cloud.migrated;
+    if (!confirm(keep
+      ? 'ログアウトします。\nクラウドに移し終えていない記録があるため、この端末の記録は消さずに残します。\nよろしいですか?'
+      : 'ログアウトします。\nこの端末の記録は消去されます(クラウドには残り、次回ログインで戻ります。未送信の記録は、この端末で次にログインしたときに送られます)。\nよろしいですか?')) return;
     await Cloud.signOut();
+    if (keep) return;
     state = defaults();
     selId = null;
     save();
@@ -1286,10 +1313,16 @@
 
   function errorMessage(e) {
     const code = (e && e.code) || '';
-    if (code === 'permission-denied') return '同期が許可されていません(Firestoreのルールを確認してください)';
-    if (code === 'auth/unauthorized-domain') return 'このドメインはFirebaseで許可されていません';
-    if (code === 'auth/operation-not-allowed') return 'FirebaseでGoogleログインが有効になっていません';
-    if (code === 'auth/network-request-failed' || code === 'unavailable') return '通信できませんでした';
+    const msg = (e && e.message) || '';
+    if (code === 'conflict') return '同じ記録がほかの端末で直されていたため、新しいほうを残しました';
+    if (/quota/i.test(`${e && e.name} ${msg}`)) return '端末の保存領域がいっぱいです。同期が終わるまでアプリを閉じないでください';
+    if (code === 'invalid_credentials') return 'メールかパスワードが違います';
+    if (code === 'email_not_confirmed') return 'このユーザーはまだ確認されていません(Supabaseで確認済みにしてください)';
+    if (code === '42501' && !/row-level security/.test(msg)) return '同期が許可されていません(gymスキーマの権限を確認してください)';
+    if (code === 'PGRST106') return 'gymスキーマが公開されていません(Exposed schemasを確認してください)';
+    if (/^2[23]/.test(code) || code === '42501') return `クラウドに保存できない記録があります(${code})。この端末には残っています`;
+    if (/api key/i.test(msg)) return 'キーが違います(supabase-config.js を確認してください)';
+    if (/fetch|network|load failed/i.test(msg)) return '通信できませんでした';
     return `同期エラー: ${code || (e && e.message) || '不明'}`;
   }
 
@@ -1301,13 +1334,23 @@
     onError: (e) => {
       console.error(e);
       // 「許可されていません」は、起動中に何度出ても同じ内容なので、1回だけ知らせる
-      if (e && e.code === 'permission-denied') {
+      if (e && e.code === '42501') {
         if (deniedShown) return;
         deniedShown = true;
       }
       if (Date.now() - lastErrorAt < 3000) return;
       lastErrorAt = Date.now();
       toast(errorMessage(e));
+    },
+    onMenu: (row) => {
+      if (!window.GymCloudCore.shouldApplyMenu(row, state)) return;
+      const menu = window.GymCloudCore.menuFromRow(row);
+      if (!menu) return;
+      state.menu = menu;
+      state.menuCloudId = row.id;
+      save();
+      renderMenu();
+      toast(`今日のメニュー(${menu.items.length}種目)が届きました`);
     },
     onRemote: (kind, items) => {
       if (kind === 'machines') {

@@ -171,7 +171,7 @@
 
       <h2>バックアップ</h2>
       <div class="card backup">
-        <p class="muted">記録はこの端末のブラウザ内にだけ保存されます。機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</p>
+        <p class="muted">ログインしていない間、記録はこの端末のブラウザ内にだけ保存されます。機種変更やブラウザのデータ削除に備えて、ときどき書き出してください。</p>
         <div class="btn-row">
           <button id="copy-btn" type="button" class="btn">Claude用にコピー</button>
         </div>
@@ -237,7 +237,10 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="supabase-config.js"></script>
   <script src="firebase-config.js"></script>
+  <script src="cloud-core.js"></script>
+  <script src="drive.js"></script>
   <script src="cloud.js"></script>
   <script src="app.js"></script>
 </body>
