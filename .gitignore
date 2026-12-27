@@ -1,0 +1,5 @@
+node_modules/
+.env
+.env.*
+# 記録の書き出し(個人の記録)は公開リポジトリに入れない
+gymlog-*.json
